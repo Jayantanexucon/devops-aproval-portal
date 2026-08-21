@@ -106,6 +106,12 @@ export default function Home() {
                   >
                     View my approvals
                   </Link>
+                  <Link
+                    href="/change-requests"
+                    className="flex items-center justify-center rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-200 transition hover:-translate-y-0.5"
+                  >
+                    Post a change request
+                  </Link>
                   <button
                     onClick={() => signOut()}
                     className="flex w-full items-center justify-center rounded-2xl border border-slate-700 px-4 py-3 text-sm font-semibold text-slate-200 transition hover:border-slate-500 hover:bg-slate-900"

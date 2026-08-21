@@ -13,20 +13,26 @@ export async function POST(req: Request) {
 
   const body = await req.json();
   const {
+    eventType: rawEventType,
     jenkinsJobName,
     jenkinsBuildNumber,
     jenkinsInputId,
     jenkinsFullJobName,
+    approvalRequestId,
+    parentRequestId,
     stage,          // "FEATURE_TO_DEV" | "DEV_TO_PREPROD" | "PREPROD_TO_UAT" | "UAT_TO_PROD"
     sourceBranch,
     targetBranch,
     commits,        // [{ commitId, message, author }]
     chainId,
+    description,
+    authorEmail,
   } = body;
+  const eventType = rawEventType || "CHANGE_AVAILABLE";
 
-  if (!jenkinsJobName || !stage || !jenkinsInputId) {
+  if (!jenkinsJobName || !sourceBranch) {
     return NextResponse.json(
-      { error: "jenkinsJobName, stage, jenkinsInputId are required" },
+      { error: "jenkinsJobName and sourceBranch are required" },
       { status: 400 }
     );
   }
@@ -48,20 +54,117 @@ export async function POST(req: Request) {
     UAT_TO_PROD: "DEPLOYMENT_MANAGER",
   };
 
-  const approvalRequest = await ApprovalRequest.create({
-    projectId: project._id,
-    chainId: chainId || `${jenkinsJobName}-${jenkinsBuildNumber}`,
-    sourceBranch,
-    targetBranch,
-    stage,
-    requiredRole: roleForStage[stage],
-    commits: commits || [],
-    jenkinsJobName,
-    jenkinsBuildNumber,
-    jenkinsInputId,
-    jenkinsFullJobName,
-    status: "PENDING",
-  });
+  if (eventType === "APPROVAL_STARTED") {
+    if (!approvalRequestId || !stage || !jenkinsInputId) {
+      return NextResponse.json(
+        { error: "approvalRequestId, stage, and jenkinsInputId are required" },
+        { status: 400 }
+      );
+    }
 
-  return NextResponse.json(approvalRequest, { status: 201 });
+    const approvalRequest = await ApprovalRequest.findOneAndUpdate(
+      {
+        _id: approvalRequestId,
+        status: "QUEUED",
+        submittedBy: { $exists: true, $ne: "" },
+        submittedAt: { $exists: true },
+      },
+      {
+        $set: {
+          stage,
+          targetBranch,
+          jenkinsBuildNumber,
+          jenkinsInputId,
+          jenkinsFullJobName,
+          status: "PENDING",
+        },
+      },
+      { new: true }
+    );
+
+    if (!approvalRequest) {
+      return NextResponse.json({ error: "Approval request not found" }, { status: 404 });
+    }
+
+    return NextResponse.json(approvalRequest);
+  }
+
+  if (eventType === "CHAIN_CONTINUATION") {
+    if (!parentRequestId || !stage || !targetBranch || !jenkinsInputId || !roleForStage[stage]) {
+      return NextResponse.json(
+        { error: "parentRequestId, stage, targetBranch, jenkinsInputId, and a valid stage are required" },
+        { status: 400 }
+      );
+    }
+
+    const parent = await ApprovalRequest.findById(parentRequestId);
+    if (!parent) {
+      return NextResponse.json({ error: "Parent approval request not found" }, { status: 404 });
+    }
+
+    const existing = await ApprovalRequest.findOne({
+      jenkinsFullJobName,
+      jenkinsBuildNumber,
+    });
+    if (existing) return NextResponse.json(existing);
+
+    const approvalRequest = await ApprovalRequest.create({
+      projectId: project._id,
+      chainId: parent.chainId,
+      sourceBranch,
+      targetBranch,
+      stage,
+      requiredRole: roleForStage[stage],
+      description: parent.description || "",
+      commits: commits || [],
+      jenkinsJobName,
+      jenkinsBuildNumber,
+      jenkinsInputId,
+      jenkinsFullJobName,
+      parentRequestId,
+      status: "PENDING",
+    });
+
+    return NextResponse.json(approvalRequest, { status: 201 });
+  }
+
+  if (eventType === "CHANGE_AVAILABLE") {
+    if (!stage || !roleForStage[stage]) {
+      return NextResponse.json({ error: "A valid approval stage is required" }, { status: 400 });
+    }
+
+    const existingDraft = await ApprovalRequest.findOne({
+      projectId: project._id,
+      jenkinsFullJobName,
+      sourceBranch,
+      status: "DRAFT",
+    });
+
+    if (existingDraft) {
+      existingDraft.jenkinsBuildNumber = jenkinsBuildNumber;
+      existingDraft.commits = commits || existingDraft.commits;
+      await existingDraft.save();
+      return NextResponse.json(existingDraft);
+    }
+
+    const approvalRequest = await ApprovalRequest.create({
+      projectId: project._id,
+      chainId: chainId || `${jenkinsJobName}-${sourceBranch}`,
+      sourceBranch,
+      targetBranch,
+      stage,
+      requiredRole: roleForStage[stage],
+      description: description || "",
+      createdBy: authorEmail,
+      commits: commits || [],
+      jenkinsJobName,
+      jenkinsBuildNumber,
+      jenkinsFullJobName,
+      status: "DRAFT",
+    });
+
+    return NextResponse.json(approvalRequest, { status: 201 });
+  }
+
+  return NextResponse.json({ error: `Unsupported Jenkins event: ${eventType}` }, { status: 400 });
 }

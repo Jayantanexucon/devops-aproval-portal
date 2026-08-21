@@ -6,6 +6,11 @@ const ApprovalRequestSchema = new Schema({
 
   sourceBranch: String,
   targetBranch: String,
+  description: { type: String, default: "" },
+  createdBy: String,
+  submittedBy: String,
+  submittedAt: Date,
+  parentRequestId: String,
 
   stage: {
     type: String,
@@ -30,7 +35,7 @@ const ApprovalRequestSchema = new Schema({
 
   status: {
     type: String,
-    enum: ["PENDING", "APPROVED", "REJECTED", "MERGED", "FAILED"],
+    enum: ["DRAFT", "QUEUED", "PENDING", "APPROVED", "REJECTED", "MERGED", "FAILED"],
     default: "PENDING",
   },
 

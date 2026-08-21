@@ -7,6 +7,21 @@ function authHeader() {
   return { Authorization: `Basic ${auth}` };
 }
 
+async function postHeaders() {
+  const headers = authHeader();
+  const crumbResponse = await fetch(`${JENKINS_URL}/crumbIssuer/api/json`, {
+    headers,
+    cache: "no-store",
+  });
+
+  if (!crumbResponse.ok) return headers;
+
+  const crumb = await crumbResponse.json();
+  return crumb.crumbRequestField && crumb.crumb
+    ? { ...headers, [crumb.crumbRequestField]: crumb.crumb }
+    : headers;
+}
+
 // NEW: converts "approval-spike-2-multibranch/develop" into "job/approval-spike-2-multibranch/job/develop"
 function buildJobPath(jobName: string) {
   return jobName
@@ -50,7 +65,11 @@ export async function getBuildInfo(jobName: string, buildNumber: number | string
 
 export async function getPendingInput(jobName: string, buildNumber: number | string) {
   const data = await getBuildInfo(jobName, buildNumber, 3);
-  const inputAction = data.actions?.find((a: any) =>
+  const inputAction = data.actions?.find((a: {
+    _class?: string;
+    waitingForInput?: boolean;
+    executions?: Array<{ id?: string; displayName?: string }>;
+  }) =>
     a?._class?.includes("InputAction")
   );
   const execution = inputAction?.executions?.[0];
@@ -91,9 +110,10 @@ export async function triggerBuild(jobName: string, params?: Record<string, stri
     ? "?" + new URLSearchParams(params).toString()
     : "";
   const path = params ? "buildWithParameters" : "build";
+  const headers = await postHeaders();
   const res = await fetch(`${JENKINS_URL}/${buildJobPath(jobName)}/${path}${query}`, {
     method: "POST",
-    headers: authHeader(),
+    headers,
   });
   return { success: res.ok, status: res.status };
 }
