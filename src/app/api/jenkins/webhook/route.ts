@@ -24,7 +24,6 @@ export async function POST(req: Request) {
     sourceBranch,
     targetBranch,
     commits,        // [{ commitId, message, author }]
-    chainId,
     description,
     authorEmail,
   } = body;
@@ -54,6 +53,52 @@ export async function POST(req: Request) {
     UAT_TO_PROD: "DEPLOYMENT_MANAGER",
   };
 
+  if (eventType === "FUNCTIONAL_APPROVALS_STARTED") {
+    const functionalApprovers = [...(project.functionalApprovers || [])].sort(
+      (first, second) => first.order - second.order
+    );
+    if (!parentRequestId || !targetBranch || functionalApprovers.length === 0) {
+      return NextResponse.json(
+        { error: "Functional approvers must be configured before UAT promotion" },
+        { status: 400 }
+      );
+    }
+
+    const parent = await ApprovalRequest.findById(parentRequestId);
+    if (!parent) {
+      return NextResponse.json({ error: "Parent approval request not found" }, { status: 404 });
+    }
+
+    const existing = await ApprovalRequest.findOne({
+      parentRequestId,
+      stage: "FUNCTIONAL_APPROVAL",
+      functionalStep: 1,
+    });
+    if (existing) return NextResponse.json(existing);
+
+    const approvalRequest = await ApprovalRequest.create({
+      projectId: project._id,
+      chainId: parent.chainId,
+      sourceBranch,
+      targetBranch,
+      stage: "FUNCTIONAL_APPROVAL",
+      requiredRole: "FUNCTIONAL_APPROVER",
+      description: parent.description || "",
+      commits: commits || [],
+      jenkinsJobName,
+      jenkinsBuildNumber,
+      jenkinsFullJobName,
+      parentRequestId,
+      functionalStep: 1,
+      functionalTotal: functionalApprovers.length,
+      currentApproverEmail: functionalApprovers[0].userEmail,
+      portalOnly: true,
+      status: "PENDING",
+    });
+
+    return NextResponse.json(approvalRequest, { status: 201 });
+  }
+
   if (eventType === "APPROVAL_STARTED") {
     if (!approvalRequestId || !stage || !jenkinsInputId) {
       return NextResponse.json(
@@ -66,8 +111,16 @@ export async function POST(req: Request) {
       {
         _id: approvalRequestId,
         status: "QUEUED",
-        submittedBy: { $exists: true, $ne: "" },
-        submittedAt: { $exists: true },
+        $or: [
+          {
+            submittedBy: { $exists: true, $ne: "" },
+            submittedAt: { $exists: true },
+          },
+          {
+            stage: "UAT_TO_PROD",
+            parentRequestId: { $exists: true, $ne: "" },
+          },
+        ],
       },
       {
         $set: {
@@ -137,6 +190,7 @@ export async function POST(req: Request) {
       projectId: project._id,
       jenkinsFullJobName,
       sourceBranch,
+      jenkinsBuildNumber,
       status: "DRAFT",
     });
 
@@ -149,7 +203,7 @@ export async function POST(req: Request) {
 
     const approvalRequest = await ApprovalRequest.create({
       projectId: project._id,
-      chainId: chainId || `${jenkinsJobName}-${sourceBranch}`,
+      chainId: `${jenkinsJobName}-${sourceBranch}-${jenkinsBuildNumber}`,
       sourceBranch,
       targetBranch,
       stage,

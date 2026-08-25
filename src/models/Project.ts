@@ -25,6 +25,13 @@ const ProjectSchema = new Schema({
     },
   ],
 
+  functionalApprovers: [
+    {
+      userEmail: { type: String, required: true },
+      order: { type: Number, required: true },
+    },
+  ],
+
   createdBy: String,
   createdAt: { type: Date, default: Date.now },
 });

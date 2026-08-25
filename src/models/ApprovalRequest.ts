@@ -2,7 +2,7 @@ import mongoose, { Schema } from "mongoose";
 
 const ApprovalRequestSchema = new Schema({
   projectId: { type: Schema.Types.ObjectId, ref: "Project", required: true },
-  chainId: { type: String, required: true }, // groups all 4 gates of one release together
+  chainId: { type: String, required: true }, // groups all gates of one release together
 
   sourceBranch: String,
   targetBranch: String,
@@ -11,17 +11,21 @@ const ApprovalRequestSchema = new Schema({
   submittedBy: String,
   submittedAt: Date,
   parentRequestId: String,
+  functionalStep: Number,
+  functionalTotal: Number,
+  currentApproverEmail: String,
+  portalOnly: { type: Boolean, default: false },
 
   stage: {
     type: String,
-    enum: ["FEATURE_TO_DEV", "DEV_TO_PREPROD", "PREPROD_TO_UAT", "UAT_TO_PROD"],
+    enum: ["FEATURE_TO_DEV", "DEV_TO_PREPROD", "PREPROD_TO_UAT", "FUNCTIONAL_APPROVAL", "UAT_TO_PROD"],
     required: true,
   },
   jenkinsFullJobName: String,
 
   requiredRole: {
     type: String,
-    enum: ["TEAM_LEAD", "MANAGER", "RELEASE_MANAGER", "DEPLOYMENT_MANAGER"],
+    enum: ["TEAM_LEAD", "MANAGER", "RELEASE_MANAGER", "FUNCTIONAL_APPROVER", "DEPLOYMENT_MANAGER"],
     required: true,
   },
 

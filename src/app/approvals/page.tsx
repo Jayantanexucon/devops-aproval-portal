@@ -16,6 +16,16 @@ type ApprovalRow = {
     status: string;
     createdAt: string;
     description: string;
+    reviewHistory: ReviewEntry[];
+};
+
+type ReviewEntry = {
+    _id: string;
+    stage: string;
+    action: string;
+    actedBy: string;
+    comments: string;
+    actedAt: string;
 };
 
 type HistoryRow = {
@@ -164,6 +174,30 @@ export default function ApprovalsPage() {
                                         <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-300">
                                             {a.description || "No description was provided."}
                                         </p>
+                                        <div className="mt-4 border-t border-slate-800 pt-4">
+                                            <p className="text-xs font-semibold uppercase tracking-[0.24em] text-slate-500">Review history</p>
+                                            {a.reviewHistory?.length ? (
+                                                <div className="mt-3 space-y-3">
+                                                    {a.reviewHistory.map((review) => (
+                                                        <div key={review._id} className="rounded-xl border border-slate-800 bg-slate-950/80 p-3">
+                                                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                                                <span className="font-semibold uppercase tracking-[0.16em] text-cyan-300">
+                                                                    {review.stage.replaceAll("_", " ")} · {review.action}
+                                                                </span>
+                                                                <span className="text-slate-500">
+                                                                    {review.actedBy} · {new Date(review.actedAt).toLocaleString()}
+                                                                </span>
+                                                            </div>
+                                                            <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-300">
+                                                                {review.comments || "No feedback was added."}
+                                                            </p>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            ) : (
+                                                <p className="mt-2 text-sm text-slate-500">No previous reviews yet.</p>
+                                            )}
+                                        </div>
                                         <textarea
                                             rows={3}
                                             value={comments[a._id] || ""}
@@ -210,6 +244,9 @@ export default function ApprovalsPage() {
                                             {h.sourceBranch} → {h.targetBranch} · Build #{h.jenkinsBuildNumber} ·{" "}
                                             {new Date(h.actedAt).toLocaleString()}
                                         </p>
+                                                        {h.comments && (
+                                                            <p className="mt-2 whitespace-pre-wrap text-sm text-slate-400">{h.comments}</p>
+                                                        )}
                                     </div>
                                     <span
                                         className={`rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] ${h.action === "APPROVED"

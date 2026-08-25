@@ -5,12 +5,15 @@ import { useSession } from "next-auth/react";
 
 type UserRow = { _id: string; name: string; email: string };
 type TeamMember = { userEmail: string; role: string };
+type FunctionalApprover = { userEmail: string; order: number };
+type SessionUser = { isAdmin?: boolean; email?: string | null };
 type ProjectRow = {
   _id: string;
   name: string;
   repositoryUrl: string;
   jenkinsJobName: string;
   team: TeamMember[];
+  functionalApprovers?: FunctionalApprover[];
 };
 
 const ROLES = ["TEAM_LEAD", "MANAGER", "RELEASE_MANAGER", "DEPLOYMENT_MANAGER"];
@@ -27,6 +30,9 @@ export default function AdminPage() {
 
 
   const [inviteEmail, setInviteEmail] = useState("");
+  const [functionalSelections, setFunctionalSelections] = useState<Record<string, string>>({});
+  const [functionalDrafts, setFunctionalDrafts] = useState<Record<string, string>>({});
+  const [functionalError, setFunctionalError] = useState<string | null>(null);
 
   async function inviteUser() {
     if (!inviteEmail) return;
@@ -73,7 +79,7 @@ export default function AdminPage() {
   }
 
   if (!session) return <main className="flex min-h-screen items-center justify-center bg-slate-950 px-6 text-white">Please sign in.</main>;
-  if (!(session.user as any)?.isAdmin) return <main className="flex min-h-screen items-center justify-center bg-slate-950 px-6 text-white">Admins only.</main>;
+  if (!((session.user as SessionUser)?.isAdmin)) return <main className="flex min-h-screen items-center justify-center bg-slate-950 px-6 text-white">Admins only.</main>;
 
   async function createProject() {
     const res = await fetch("/api/projects", {
@@ -107,6 +113,51 @@ export default function AdminPage() {
     setProjects((prev) => prev.map((p) => (p._id === projectId ? updated : p)));
   }
 
+  async function saveFunctionalApprovers(projectId: string, value: string) {
+    const functionalApprovers = value
+      .split(/[\n,]+/)
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean)
+      .filter((email, index, emails) => emails.indexOf(email) === index)
+      .map((userEmail, index) => ({ userEmail, order: index + 1 }));
+
+    setFunctionalError(null);
+    const res = await fetch(`/api/projects/${projectId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ functionalApprovers }),
+    });
+    const updated = await res.json();
+    if (!res.ok) {
+      setFunctionalError(updated.error || "Unable to save functional approvers");
+      return false;
+    }
+    setProjects((prev) => prev.map((p) => (p._id === projectId ? updated : p)));
+    setFunctionalDrafts((previous) => ({
+      ...previous,
+      [projectId]: functionalApprovers.map((approver) => approver.userEmail).join("\n"),
+    }));
+    return true;
+  }
+
+  async function addFunctionalApprover(project: ProjectRow) {
+    const email = functionalSelections[project._id];
+    const draft = functionalDrafts[project._id] ?? (project.functionalApprovers || [])
+      .sort((first, second) => first.order - second.order)
+      .map((approver) => approver.userEmail)
+      .join("\n");
+
+    const current = draft
+      .split(/[\n,]+/)
+      .map((value) => value.trim().toLowerCase())
+      .filter(Boolean);
+    if (email && !current.includes(email)) current.push(email);
+    if (current.length === 0) return;
+
+    const saved = await saveFunctionalApprovers(project._id, current.join("\n"));
+    if (saved) setFunctionalSelections((previous) => ({ ...previous, [project._id]: "" }));
+  }
+
   return (
     <main className="min-h-screen bg-[linear-gradient(135deg,_#07111f_0%,_#0f172a_40%,_#111827_100%)] px-4 py-6 text-slate-100 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-7xl">
@@ -119,6 +170,12 @@ export default function AdminPage() {
             {session.user?.email}
           </div>
         </header>
+
+        {functionalError && (
+          <div className="mb-4 rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+            {functionalError}
+          </div>
+        )}
 
         <section className="grid gap-6 lg:grid-cols-[0.9fr_1.1fr]">
           <div className="rounded-[28px] border border-slate-800/80 bg-slate-900/70 p-6 shadow-[0_20px_50px_rgba(2,6,23,0.24)] backdrop-blur">
@@ -255,6 +312,46 @@ export default function AdminPage() {
                           </label>
                         ))}
                       </div>
+                    </div>
+
+                    <div className="mt-5 rounded-2xl border border-amber-500/20 bg-amber-500/5 p-4">
+                      <p className="text-xs font-semibold uppercase tracking-[0.24em] text-amber-300">Functional approval order after UAT</p>
+                      <p className="mt-2 text-sm text-slate-400">Invite a person first, then select them below. They will be notified one at a time in the order shown.</p>
+                      <div className="mt-3 flex gap-2">
+                        <select
+                          value={functionalSelections[p._id] || ""}
+                          onChange={(event) => setFunctionalSelections((previous) => ({ ...previous, [p._id]: event.target.value }))}
+                          className="min-w-0 flex-1 rounded-2xl border border-slate-700 bg-slate-950/80 px-4 py-3 text-sm text-slate-100 outline-none transition focus:border-amber-400"
+                        >
+                          <option value="">Select functional user</option>
+                          {users.map((user) => (
+                            <option key={user._id} value={user.email}>{user.email}</option>
+                          ))}
+                        </select>
+                        <button
+                          onClick={() => void addFunctionalApprover(p)}
+                          className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-200 transition hover:-translate-y-0.5"
+                        >
+                          Add and save
+                        </button>
+                      </div>
+                      <textarea
+                        value={functionalDrafts[p._id] ?? (p.functionalApprovers || []).sort((a, b) => a.order - b.order).map((approver) => approver.userEmail).join("\n")}
+                        onChange={(event) => setFunctionalDrafts((previous) => ({ ...previous, [p._id]: event.target.value }))}
+                        rows={4}
+                        id={`functional-${p._id}`}
+                        className="mt-3 w-full resize-y rounded-2xl border border-slate-700 bg-slate-950/80 px-4 py-3 text-sm text-slate-100 outline-none transition focus:border-amber-400"
+                        placeholder="product.owner@company.com\nqa.lead@company.com"
+                      />
+                      <button
+                        onClick={() => {
+                          const input = document.getElementById(`functional-${p._id}`) as HTMLTextAreaElement | null;
+                          if (input) void saveFunctionalApprovers(p._id, input.value);
+                        }}
+                        className="mt-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-200 transition hover:-translate-y-0.5"
+                      >
+                        Save functional order
+                      </button>
                     </div>
                   </article>
                 ))}
