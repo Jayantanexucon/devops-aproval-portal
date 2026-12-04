@@ -136,6 +136,13 @@ export async function POST(
     return NextResponse.json({ success: true, approvalRequest });
   }
 
+  if (action === "APPROVE") {
+    // Persist approver identity before resuming Jenkins so Merge stage sees it immediately
+    approvalRequest.approvedByEmail = session.user.email;
+    approvalRequest.approvedByName = session.user.name || session.user.email;
+    await approvalRequest.save();
+  }
+
   // CHANGED: use jenkinsFullJobName (the real multibranch path), not jenkinsJobName
   const liveInput = await getPendingInput(
     approvalRequest.jenkinsFullJobName,
@@ -163,6 +170,11 @@ export async function POST(
         );
 
   if (!jenkinsResult.success) {
+    if (action === "APPROVE") {
+      approvalRequest.approvedByEmail = undefined;
+      approvalRequest.approvedByName = undefined;
+      await approvalRequest.save();
+    }
     return NextResponse.json(
       { error: "Jenkins call failed", status: jenkinsResult.status },
       { status: 502 }

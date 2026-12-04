@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { connectDB } from "@/lib/mongodb";
 import { Project } from "@/models/Project";
-import { requireAdmin } from "@/lib/requireAdmin";
+import { requireProjectCreator } from "@/lib/requireAdmin";
 
 export async function GET() {
   await connectDB();
@@ -10,7 +10,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  const session = await requireAdmin();
+  const session = await requireProjectCreator();
   if (!session) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }

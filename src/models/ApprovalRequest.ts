@@ -10,6 +10,8 @@ const ApprovalRequestSchema = new Schema({
   createdBy: String,
   submittedBy: String,
   submittedAt: Date,
+  approvedByEmail: String,
+  approvedByName: String,
   parentRequestId: String,
   functionalStep: Number,
   functionalTotal: Number,
@@ -45,6 +47,10 @@ const ApprovalRequestSchema = new Schema({
 
   createdAt: { type: Date, default: Date.now },
 });
+
+if (process.env.NODE_ENV !== "production" && mongoose.models.ApprovalRequest) {
+  mongoose.deleteModel("ApprovalRequest");
+}
 
 export const ApprovalRequest =
   mongoose.models.ApprovalRequest ||
