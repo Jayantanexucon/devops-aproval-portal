@@ -186,6 +186,18 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "A valid approval stage is required" }, { status: 400 });
     }
 
+    // Only feature/* pushes should create new change-request drafts;
+    // initial scans of develop/preprod/uat must not spawn standalone drafts.
+    if (stage !== "FEATURE_TO_DEV") {
+      return NextResponse.json({
+        skipped: true,
+        reason: "Only feature branch pushes initiate new change request drafts",
+      });
+    }
+
+    const normalizedAuthorEmail =
+      typeof authorEmail === "string" ? authorEmail.trim().toLowerCase() : "";
+
     const existingDraft = await ApprovalRequest.findOne({
       projectId: project._id,
       jenkinsFullJobName,
@@ -197,6 +209,9 @@ export async function POST(req: Request) {
     if (existingDraft) {
       existingDraft.jenkinsBuildNumber = jenkinsBuildNumber;
       existingDraft.commits = commits || existingDraft.commits;
+      if (normalizedAuthorEmail && !existingDraft.createdBy) {
+        existingDraft.createdBy = normalizedAuthorEmail;
+      }
       await existingDraft.save();
       return NextResponse.json(existingDraft);
     }
@@ -209,7 +224,7 @@ export async function POST(req: Request) {
       stage,
       requiredRole: roleForStage[stage],
       description: description || "",
-      createdBy: authorEmail,
+      createdBy: normalizedAuthorEmail,
       commits: commits || [],
       jenkinsJobName,
       jenkinsBuildNumber,

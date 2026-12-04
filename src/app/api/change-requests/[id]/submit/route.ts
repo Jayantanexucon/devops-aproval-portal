@@ -30,23 +30,45 @@ export async function POST(
 
   const request = await ApprovalRequest.findById(id);
   if (!request) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  if (!['DRAFT', 'QUEUED'].includes(request.status)) {
-    return NextResponse.json({ error: `This request is already ${request.status}` }, { status: 409 });
+  if (!["DRAFT", "QUEUED"].includes(request.status)) {
+    return NextResponse.json(
+      { error: `This request is already ${request.status}` },
+      { status: 409 }
+    );
+  }
+
+  if (request.stage !== "FEATURE_TO_DEV") {
+    return NextResponse.json(
+      { error: "Only feature branch drafts can start a new change request" },
+      { status: 400 }
+    );
   }
 
   const project = await Project.findById(request.projectId);
+  const userEmail = session.user.email.trim().toLowerCase();
   const isProjectMember = project?.team.some(
-    (member: { userEmail?: string }) => member.userEmail === session.user!.email
+    (member: { userEmail?: string }) =>
+      member.userEmail?.trim().toLowerCase() === userEmail
   );
-  const isRequestAuthor = request.createdBy === session.user.email;
-  if (!project || (!isProjectMember && !isRequestAuthor)) {
-    return NextResponse.json({ error: "You are not a member of this project" }, { status: 403 });
+  const hasAuthor = Boolean(request.createdBy?.trim());
+  const isRequestAuthor =
+    hasAuthor && request.createdBy.trim().toLowerCase() === userEmail;
+
+  if (!project || (hasAuthor ? !isRequestAuthor : !isProjectMember)) {
+    return NextResponse.json(
+      {
+        error: hasAuthor
+          ? `Only the branch author (${request.createdBy}) can submit this change request`
+          : "You are not a member of this project",
+      },
+      { status: 403 }
+    );
   }
 
   request.description = description;
   request.sourceBranch = sourceBranch;
   request.status = "QUEUED";
-  request.submittedBy = session.user.email;
+  request.submittedBy = userEmail;
   request.submittedAt = new Date();
   await request.save();
 
@@ -58,7 +80,10 @@ export async function POST(
     request.status = "DRAFT";
     await request.save();
     console.error("Unable to start Jenkins approval build:", error);
-    return NextResponse.json({ error: "Unable to start the Jenkins approval build" }, { status: 502 });
+    return NextResponse.json(
+      { error: "Unable to start the Jenkins approval build" },
+      { status: 502 }
+    );
   }
 
   return NextResponse.json({ success: true, request });

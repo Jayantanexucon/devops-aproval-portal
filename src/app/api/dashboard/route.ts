@@ -16,22 +16,27 @@ export async function GET() {
 
   await connectDB();
 
-  const email = session.user.email;
+  const email = session.user.email.trim().toLowerCase();
+  const emailRegex = new RegExp(
+    `^${email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+    "i"
+  );
 
   const [totalProjects, userProjects, ownRequests, resolvedByUser] =
     await Promise.all([
       Project.countDocuments(),
       Project.find({
         $or: [
-          { "team.userEmail": email },
-          { "functionalApprovers.userEmail": email },
+          { "team.userEmail": emailRegex },
+          { "functionalApprovers.userEmail": emailRegex },
         ],
       }),
       ApprovalRequest.find({
-        createdBy: email,
+        $or: [{ createdBy: emailRegex }, { submittedBy: emailRegex }],
         status: { $in: ["DRAFT", "QUEUED", "PENDING"] },
+        $nor: [{ status: "DRAFT", stage: { $ne: "FEATURE_TO_DEV" } }],
       }).countDocuments(),
-      ApprovalHistory.countDocuments({ actedBy: email }),
+      ApprovalHistory.countDocuments({ actedBy: emailRegex }),
     ]);
 
   let pendingApprovals = 0;

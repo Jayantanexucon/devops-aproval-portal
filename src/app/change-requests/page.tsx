@@ -130,6 +130,21 @@ export default function ChangeRequestsPage() {
     }
   }
 
+  async function dismissDraft(request: ChangeRequest) {
+    setError(null);
+    setSuccess(null);
+    const response = await fetch(`/api/change-requests/${request._id}`, {
+      method: "DELETE",
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      setError(data.error || "Unable to dismiss draft");
+      return;
+    }
+    setSuccess(`Dismissed draft for ${request.projectName} (${request.sourceBranch}).`);
+    await loadRequests();
+  }
+
   if (status === "loading") {
     return (
       <main className={PAGE_SHELL}>
@@ -360,20 +375,31 @@ export default function ChangeRequestsPage() {
                           ? "Jenkins build triggered — waiting for pipeline webhook update."
                           : "Submitting triggers Jenkins with APPROVAL_REQUEST_ID and notifies the first gate approver."}
                     </p>
-                    <button
-                      type="button"
-                      disabled={!canSubmit}
-                      onClick={() => void submitRequest(request)}
-                      className="rounded-xl bg-gradient-to-r from-sky-600 to-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45 dark:from-cyan-500 dark:to-indigo-600"
-                    >
-                      {request.status === "PENDING"
-                        ? "Waiting for Reviewer"
-                        : isSubmitted
-                          ? "Starting Jenkins Approval…"
-                          : submittingId === request._id
-                            ? "Submitting…"
-                            : "Submit & Start Approval Chain"}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {request.status === "DRAFT" && (
+                        <button
+                          type="button"
+                          onClick={() => void dismissDraft(request)}
+                          className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800"
+                        >
+                          Dismiss Draft
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={!canSubmit}
+                        onClick={() => void submitRequest(request)}
+                        className="rounded-xl bg-gradient-to-r from-sky-600 to-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45 dark:from-cyan-500 dark:to-indigo-600"
+                      >
+                        {request.status === "PENDING"
+                          ? "Waiting for Reviewer"
+                          : isSubmitted
+                            ? "Starting Jenkins Approval…"
+                            : submittingId === request._id
+                              ? "Submitting…"
+                              : "Submit & Start Approval Chain"}
+                      </button>
+                    </div>
                   </div>
                 </article>
               );

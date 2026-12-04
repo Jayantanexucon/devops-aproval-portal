@@ -5,6 +5,10 @@ import { connectDB } from "@/lib/mongodb";
 import { ApprovalRequest } from "@/models/ApprovalRequest";
 import { Project } from "@/models/Project";
 
+function escapeRegex(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 export async function GET() {
   const session = await getServerSession(authOptions);
   if (!session?.user?.email) {
@@ -13,21 +17,18 @@ export async function GET() {
 
   await connectDB();
 
-  const memberProjects = await Project.find({ "team.userEmail": session.user.email });
-  const memberProjectIds = memberProjects.map((project) => project._id);
-  const ownRequests = await ApprovalRequest.find({ createdBy: session.user.email }).select("projectId chainId");
-  const projectIds = [...new Set([
-    ...memberProjectIds.map((id) => id.toString()),
-    ...ownRequests.map((request) => request.projectId.toString()),
-  ])];
-  const projects = projectIds.length
-    ? await Project.find({ _id: { $in: projectIds } }).select("name")
-    : [];
-  const projectNames = new Map(projects.map((project) => [project._id.toString(), project.name]));
+  const emailRegex = new RegExp(`^${escapeRegex(session.user.email.trim())}$`, "i");
+
+  const ownRequests = await ApprovalRequest.find({
+    $or: [{ createdBy: emailRegex }, { submittedBy: emailRegex }],
+  })
+    .select("projectId chainId")
+    .lean();
 
   const activeRequests = await ApprovalRequest.find({
-    projectId: { $in: projectIds },
+    $or: [{ createdBy: emailRegex }, { submittedBy: emailRegex }],
     status: { $in: ["DRAFT", "QUEUED", "PENDING"] },
+    $nor: [{ status: "DRAFT", stage: { $ne: "FEATURE_TO_DEV" } }],
   }).sort({ createdAt: -1 });
 
   const ownChainIds = [...new Set(ownRequests.map((request) => request.chainId))];
@@ -35,18 +36,33 @@ export async function GET() {
     ? await ApprovalRequest.find({
         chainId: { $in: ownChainIds },
         status: { $nin: ["DRAFT", "QUEUED", "PENDING"] },
-      }).sort({ createdAt: -1 }).limit(50)
+      })
+        .sort({ createdAt: -1 })
+        .limit(50)
     : [];
+
+  const projectIds = [
+    ...new Set([
+      ...activeRequests.map((request) => request.projectId.toString()),
+      ...historyRequests.map((request) => request.projectId.toString()),
+    ]),
+  ];
+
+  const projects = projectIds.length
+    ? await Project.find({ _id: { $in: projectIds } }).select("name")
+    : [];
+  const projectNames = new Map(
+    projects.map((project) => [project._id.toString(), project.name])
+  );
 
   const formatRequest = (request: typeof activeRequests[number]) => ({
     ...request.toObject(),
-    projectName: projectNames.get(request.projectId.toString()) || "Unknown project",
+    projectName:
+      projectNames.get(request.projectId.toString()) || "Unknown project",
   });
 
-  return NextResponse.json(
-    {
-      active: activeRequests.map(formatRequest),
-      history: historyRequests.map(formatRequest),
-    }
-  );
+  return NextResponse.json({
+    active: activeRequests.map(formatRequest),
+    history: historyRequests.map(formatRequest),
+  });
 }

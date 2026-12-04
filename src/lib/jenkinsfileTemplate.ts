@@ -81,13 +81,24 @@ export function generatePortalJenkinsfile({
                     } else {
                         env.GATE_STAGE = 'NONE'
                     }
-                    echo "Branch: \${env.SOURCE_BRANCH} -> Gate: \${env.GATE_STAGE} -> Target: \${env.TARGET_BRANCH}"
+
+                    // Only feature/* branches initiate new CHANGE_AVAILABLE drafts;
+                    // develop/preprod/uat only notify the portal when continuing or starting an approval chain.
+                    env.SHOULD_NOTIFY = (
+                        env.GATE_STAGE != 'NONE' && (
+                            params.APPROVAL_REQUEST_ID?.trim() ||
+                            env.PARENT_REQUEST_ID?.trim() ||
+                            env.GATE_STAGE == 'FEATURE_TO_DEV'
+                        )
+                    ) ? 'true' : 'false'
+
+                    echo "Branch: \${env.SOURCE_BRANCH} -> Gate: \${env.GATE_STAGE} -> Target: \${env.TARGET_BRANCH} (notify: \${env.SHOULD_NOTIFY})"
                 }
             }
         }
 
         stage('Notify Portal') {
-            when { expression { env.GATE_STAGE != 'NONE' } }
+            when { expression { env.SHOULD_NOTIFY == 'true' } }
             steps {
                 script {
                     def eventType = params.APPROVAL_REQUEST_ID?.trim()
@@ -168,21 +179,24 @@ export function generatePortalJenkinsfile({
 
                     try {
                         def ctxResp = httpRequest(
-                            url: "${portalContextUrl}?requestId=\${env.ACTIVE_REQUEST_ID}",
+                            url: "${portalContextUrl}?requestId=\${env.ACTIVE_REQUEST_ID}&format=text",
                             httpMode: 'GET',
                             customHeaders: [[name: 'x-webhook-secret', value: env.WEBHOOK_SECRET]],
                             validResponseCodes: '100:599'
                         )
                         if (ctxResp.status == 200 && ctxResp.content) {
-                            def ctx = new groovy.json.JsonSlurperClassic().parseText(ctxResp.content)
-                            if (ctx?.approvedByName) {
-                                authorName = ctx.approvedByName.toString().replaceAll(/[\\r\\n"\\\`\$<>]/, '').trim() ?: authorName
-                            }
-                            if (ctx?.approvedByEmail) {
-                                authorEmail = ctx.approvedByEmail.toString().replaceAll(/[\\r\\n"\\\`\$<>]/, '').trim() ?: authorEmail
-                            }
-                            if (ctx?.submittedBy) {
-                                submittedBy = ctx.submittedBy.toString().replaceAll(/[\\r\\n"\\\`\$<>]/, '').trim()
+                            def lines = ctxResp.content.split('\\r?\\n')
+                            for (int i = 0; i < lines.length; i++) {
+                                def line = lines[i]
+                                if (line.startsWith('approvedByName=')) {
+                                    def val = line.substring('approvedByName='.length()).replaceAll(/[\\r\\n"\\\`\$<>]/, '').trim()
+                                    if (val) authorName = val
+                                } else if (line.startsWith('approvedByEmail=')) {
+                                    def val = line.substring('approvedByEmail='.length()).replaceAll(/[\\r\\n"\\\`\$<>]/, '').trim()
+                                    if (val) authorEmail = val
+                                } else if (line.startsWith('submittedBy=')) {
+                                    submittedBy = line.substring('submittedBy='.length()).replaceAll(/[\\r\\n"\\\`\$<>]/, '').trim()
+                                }
                             }
                         }
                     } catch (Exception err) {
@@ -202,8 +216,8 @@ export function generatePortalJenkinsfile({
                         sh '''
                             git config user.email "jenkins-bot@nexucon.com"
                             git config user.name "jenkins-service-account"
-                            git fetch origin
-                            git checkout "$TARGET_BRANCH"
+                            git fetch origin "+refs/heads/*:refs/remotes/origin/*"
+                            git checkout -B "$TARGET_BRANCH" "origin/$TARGET_BRANCH"
                             git pull origin "$TARGET_BRANCH"
                             git merge --no-ff "origin/$SOURCE_BRANCH" -m "$MERGE_COMMIT_MSG"
                             git push origin "$TARGET_BRANCH"
