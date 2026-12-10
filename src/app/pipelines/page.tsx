@@ -27,7 +27,16 @@ type RepoSummary = {
     push: boolean;
     pull: boolean;
   };
+  connectionMode?: "github_app" | "oauth";
+  installationId?: number | null;
   linkedProject: LinkedProject | null;
+};
+
+type GitHubAppMeta = {
+  configured: boolean;
+  slug: string | null;
+  installUrl: string | null;
+  installationCount: number;
 };
 
 type RepoInspection = {
@@ -50,6 +59,12 @@ type RepoInspection = {
     isJenkinsWebhook: boolean;
   }>;
   requestedJobName: string;
+  githubApp?: {
+    configured: boolean;
+    installed: boolean;
+    installationId: number | null;
+    installUrl: string | null;
+  };
   jenkins: {
     reachable: boolean;
     exists: boolean;
@@ -88,6 +103,7 @@ export default function PipelinesPage() {
   );
 
   const [githubUsername, setGithubUsername] = useState<string | null>(null);
+  const [githubAppInfo, setGithubAppInfo] = useState<GitHubAppMeta | null>(null);
   const [repos, setRepos] = useState<RepoSummary[]>([]);
   const [loadingRepos, setLoadingRepos] = useState(true);
   const [githubNeedsAuth, setGithubNeedsAuth] = useState(false);
@@ -173,6 +189,7 @@ export default function PipelinesPage() {
       const loadedRepos = Array.isArray(data.repos) ? (data.repos as RepoSummary[]) : [];
       setGithubNeedsAuth(false);
       setGithubUsername(data.username ?? null);
+      setGithubAppInfo(data.githubApp ?? null);
       setRepos(loadedRepos);
 
       if (loadedRepos.length > 0) {
@@ -453,6 +470,16 @@ export default function PipelinesPage() {
                 GitHub: @{githubUsername}
               </span>
             )}
+            {githubAppInfo?.configured && githubAppInfo.installUrl && (
+              <a
+                href={githubAppInfo.installUrl}
+                className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 dark:bg-cyan-500 dark:text-slate-950 dark:hover:bg-cyan-400"
+              >
+                {githubAppInfo.installationCount > 0
+                  ? "Manage GitHub App Repos"
+                  : "+ Install GitHub App"}
+              </a>
+            )}
             <button
               type="button"
               disabled={loadingRepos}
@@ -584,6 +611,11 @@ export default function PipelinesPage() {
                           <span className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
                             {repo.defaultBranch}
                           </span>
+                          {repo.connectionMode === "github_app" && (
+                            <span className="rounded-md bg-emerald-100 px-1.5 py-0.5 font-semibold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
+                              GitHub App
+                            </span>
+                          )}
                           {repo.permissions.admin ? (
                             <span className="rounded-md bg-emerald-100 px-1.5 py-0.5 font-semibold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
                               Admin
@@ -703,6 +735,29 @@ export default function PipelinesPage() {
                           1. GitHub Access
                         </p>
                         <div className="mt-3 space-y-2 text-sm">
+                          {inspection.githubApp?.configured && (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-slate-700 dark:text-slate-300">
+                                GitHub App Installation
+                              </span>
+                              {inspection.githubApp.installed ? (
+                                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
+                                  Connected
+                                </span>
+                              ) : inspection.githubApp.installUrl ? (
+                                <a
+                                  href={inspection.githubApp.installUrl}
+                                  className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800 underline underline-offset-2 hover:bg-amber-200 dark:bg-amber-500/15 dark:text-amber-300"
+                                >
+                                  Install on repo →
+                                </a>
+                              ) : (
+                                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+                                  Not installed
+                                </span>
+                              )}
+                            </div>
+                          )}
                           <div className="flex items-center justify-between">
                             <span className="text-slate-700 dark:text-slate-300">
                               Commit Jenkinsfile (Push)
@@ -849,18 +904,22 @@ export default function PipelinesPage() {
                             </span>
                             <span
                               className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                                !inspection.hooksAccessible
-                                  ? "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                                  : inspection.webhooks.some((w) => w.isJenkinsWebhook)
-                                    ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"
-                                    : "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
+                                inspection.githubApp?.installed
+                                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"
+                                  : !inspection.hooksAccessible
+                                    ? "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                                    : inspection.webhooks.some((w) => w.isJenkinsWebhook)
+                                      ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"
+                                      : "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
                               }`}
                             >
-                              {!inspection.hooksAccessible
-                                ? "Admin needed"
-                                : inspection.webhooks.some((w) => w.isJenkinsWebhook)
-                                  ? "Configured"
-                                  : "Not configured"}
+                              {inspection.githubApp?.installed
+                                ? "Managed by GitHub App"
+                                : !inspection.hooksAccessible
+                                  ? "Admin needed"
+                                  : inspection.webhooks.some((w) => w.isJenkinsWebhook)
+                                    ? "Configured"
+                                    : "Not configured"}
                             </span>
                           </div>
                           <div className="flex items-center justify-between">

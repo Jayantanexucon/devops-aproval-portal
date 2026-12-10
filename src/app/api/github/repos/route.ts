@@ -7,7 +7,14 @@ import {
   GitHubApiError,
   getGitHubSessionToken,
   listUserRepos,
+  type GitHubRepoSummary,
 } from "@/lib/github";
+import {
+  getGitHubAppConfig,
+  isGitHubAppConfigured,
+  listInstallationRepositories,
+  listUserAccessibleInstallations,
+} from "@/lib/githubApp";
 
 function normalizeRepoKey(url?: string) {
   if (!url) return "";
@@ -39,13 +46,86 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  const appConfigured = isGitHubAppConfigured();
+  const appConfig = appConfigured ? getGitHubAppConfig() : null;
+
   try {
     await connectDB();
 
-    const [repos, projects] = await Promise.all([
+    const [oauthRepos, projects, accessibleInstallations] = await Promise.all([
       listUserRepos(gh.accessToken),
       Project.find().select("name repositoryUrl jenkinsJobName"),
+      appConfigured
+        ? listUserAccessibleInstallations(gh.accessToken, gh.username).catch(
+            (err) => {
+              console.warn("Unable to load GitHub App installations:", err);
+              return [];
+            }
+          )
+        : Promise.resolve([]),
     ]);
+
+    const installationRepoMap = new Map<
+      string,
+      GitHubRepoSummary & { installationId: number }
+    >();
+
+    if (accessibleInstallations.length > 0) {
+      const repoLists = await Promise.all(
+        accessibleInstallations.map((inst) =>
+          listInstallationRepositories(inst.id).catch((err) => {
+            console.warn(
+              `Unable to list repos for GitHub App installation ${inst.id}:`,
+              err
+            );
+            return [];
+          })
+        )
+      );
+      for (const list of repoLists) {
+        for (const repo of list) {
+          installationRepoMap.set(repo.fullName.toLowerCase(), repo);
+        }
+      }
+    }
+
+    const mergedByFullName = new Map<
+      string,
+      GitHubRepoSummary & {
+        connectionMode: "github_app" | "oauth";
+        installationId: number | null;
+      }
+    >();
+
+    for (const appRepo of installationRepoMap.values()) {
+      mergedByFullName.set(appRepo.fullName.toLowerCase(), {
+        ...appRepo,
+        connectionMode: "github_app",
+        installationId: appRepo.installationId,
+      });
+    }
+
+    for (const oauthRepo of oauthRepos) {
+      const key = oauthRepo.fullName.toLowerCase();
+      const existing = mergedByFullName.get(key);
+      if (existing) {
+        // Preserve user's admin/push flags from OAuth alongside App installation info
+        mergedByFullName.set(key, {
+          ...existing,
+          permissions: {
+            admin: oauthRepo.permissions.admin || existing.permissions.admin,
+            push: oauthRepo.permissions.push || existing.permissions.push,
+            pull: oauthRepo.permissions.pull || existing.permissions.pull,
+          },
+        });
+      } else {
+        mergedByFullName.set(key, {
+          ...oauthRepo,
+          connectionMode: "oauth",
+          installationId: null,
+        });
+      }
+    }
 
     const projectByRepoUrl = new Map<
       string,
@@ -62,19 +142,39 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const enriched = repos.map((repo) => {
-      const linkedProject =
-        projectByRepoUrl.get(normalizeRepoKey(repo.htmlUrl)) ||
-        projectByRepoUrl.get(normalizeRepoKey(repo.cloneUrl)) ||
-        null;
-      return {
-        ...repo,
-        linkedProject,
-      };
-    });
+    const enriched = [...mergedByFullName.values()]
+      .sort((a, b) => {
+        if (a.connectionMode !== b.connectionMode) {
+          return a.connectionMode === "github_app" ? -1 : 1;
+        }
+        return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+      })
+      .map((repo) => {
+        const linkedProject =
+          projectByRepoUrl.get(normalizeRepoKey(repo.htmlUrl)) ||
+          projectByRepoUrl.get(normalizeRepoKey(repo.cloneUrl)) ||
+          null;
+        return {
+          ...repo,
+          linkedProject,
+        };
+      });
 
     return NextResponse.json({
       username: gh.username,
+      githubApp: appConfig
+        ? {
+            configured: true,
+            slug: appConfig.slug,
+            installUrl: appConfig.installUrl,
+            installationCount: accessibleInstallations.length,
+          }
+        : {
+            configured: false,
+            slug: null,
+            installUrl: null,
+            installationCount: 0,
+          },
       repos: enriched,
     });
   } catch (error) {

@@ -194,7 +194,8 @@ export function isValidGitHubSlug(value: string) {
 export async function inspectGitHubRepo(
   accessToken: string,
   owner: string,
-  repo: string
+  repo: string,
+  options?: { isInstallationToken?: boolean }
 ) {
   if (!isValidGitHubSlug(owner) || !isValidGitHubSlug(repo)) {
     throw new GitHubApiError("Invalid repository owner or name", 400);
@@ -203,6 +204,12 @@ export async function inspectGitHubRepo(
   const repoPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
   const rawRepo = await githubFetch<RawGitHubRepo>(repoPath, accessToken);
   const summary = mapRepo(rawRepo);
+
+  if (options?.isInstallationToken) {
+    // GitHub App installation tokens omit user-scoped `permissions` on /repos/{owner}/{repo}
+    summary.permissions.push = true;
+    summary.permissions.pull = true;
+  }
 
   const branches = await githubFetch<Array<{ name: string }>>(
     `${repoPath}/branches?per_page=100`,

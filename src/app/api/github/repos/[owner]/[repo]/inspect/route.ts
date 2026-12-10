@@ -8,6 +8,11 @@ import {
   getGitHubSessionToken,
   inspectGitHubRepo,
 } from "@/lib/github";
+import {
+  getGitHubAppConfig,
+  isGitHubAppConfigured,
+  resolveInstallationTokenForRepo,
+} from "@/lib/githubApp";
 import { checkJenkinsJob } from "@/lib/jenkins";
 
 function normalizeRepoKey(url?: string) {
@@ -50,8 +55,17 @@ export async function GET(
   try {
     await connectDB();
 
+    const appConfigured = isGitHubAppConfigured();
+    const appInstallation = appConfigured
+      ? await resolveInstallationTokenForRepo(owner, repo).catch(() => null)
+      : null;
+
+    const tokenToUse = appInstallation?.token || gh.accessToken;
+
     const [inspection, jenkinsStatus, existingProjects] = await Promise.all([
-      inspectGitHubRepo(gh.accessToken, owner, repo),
+      inspectGitHubRepo(tokenToUse, owner, repo, {
+        isInstallationToken: Boolean(appInstallation),
+      }),
       checkJenkinsJob(requestedJobName),
       Project.find().select("name repositoryUrl jenkinsJobName"),
     ]);
@@ -72,9 +86,17 @@ export async function GET(
           project.jenkinsJobName?.toLowerCase() === requestedJobName.toLowerCase()
       ) || null;
 
+    const appConfig = appConfigured ? getGitHubAppConfig() : null;
+
     return NextResponse.json({
       ...inspection,
       requestedJobName,
+      githubApp: {
+        configured: appConfigured,
+        installed: Boolean(appInstallation),
+        installationId: appInstallation?.installationId ?? null,
+        installUrl: appConfig?.installUrl ?? null,
+      },
       jenkins: jenkinsStatus,
       portal: {
         linkedProject: linkedByRepo

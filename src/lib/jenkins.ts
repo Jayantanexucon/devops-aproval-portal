@@ -238,6 +238,70 @@ export function buildMultibranchJobXml({
 </org.jenkinsci.plugins.workflow.multibranch.WorkflowMultiBranchProject>`;
 }
 
+export function getGitHubAppCredentialId(owner: string) {
+  const safeOwner = owner
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]/g, "-");
+  return `github-app-${safeOwner}`;
+}
+
+export async function ensureGitHubAppCredentialInJenkins({
+  owner,
+  appId,
+  privateKey,
+}: {
+  owner: string;
+  appId: string;
+  privateKey: string;
+}): Promise<{ credId: string; status: "created" | "already_exists" }> {
+  const credId = getGitHubAppCredentialId(owner);
+
+  const checkRes = await fetch(
+    `${JENKINS_URL}/credentials/store/system/domain/_/credential/${encodeURIComponent(credId)}/api/json`,
+    {
+      headers: authHeader(),
+      cache: "no-store",
+    }
+  );
+  if (checkRes.ok) {
+    return { credId, status: "already_exists" };
+  }
+
+  const xml = `<?xml version='1.1' encoding='UTF-8'?>
+<org.jenkinsci.plugins.github__branch__source.GitHubAppCredentials plugin="github-branch-source">
+  <scope>GLOBAL</scope>
+  <id>${escapeXml(credId)}</id>
+  <description>${escapeXml(`GitHub App credential for ${owner} (managed by DevOps Approval Portal)`)}</description>
+  <owner>${escapeXml(owner)}</owner>
+  <appID>${escapeXml(appId)}</appID>
+  <privateKey>${escapeXml(privateKey)}</privateKey>
+  <apiUri>https://api.github.com</apiUri>
+</org.jenkinsci.plugins.github__branch__source.GitHubAppCredentials>`;
+
+  const headers = await postHeaders();
+  const createRes = await fetch(
+    `${JENKINS_URL}/credentials/store/system/domain/_/createCredentials`,
+    {
+      method: "POST",
+      headers: {
+        ...headers,
+        "Content-Type": "application/xml",
+      },
+      body: xml,
+    }
+  );
+
+  if (!createRes.ok) {
+    const body = await createRes.text();
+    throw new Error(
+      `Jenkins rejected GitHub App credential (${createRes.status}): ${body.slice(0, 240)}`
+    );
+  }
+
+  return { credId, status: "created" };
+}
+
 export async function createMultibranchJob({
   jobName,
   repoOwner,
@@ -252,13 +316,42 @@ export async function createMultibranchJob({
   repositoryUrl: string;
   description?: string;
   credentialsId?: string;
-}) {
+}): Promise<{ status: "created" | "already_exists" | "updated_credentials" }> {
   const existing = await checkJenkinsJob(jobName);
   if (!existing.reachable) {
     throw new Error("Jenkins server is unreachable");
   }
   if (existing.exists) {
-    return { status: "already_exists" as const };
+    // Update credentialsId if job exists and currently points to a different credential
+    const configRes = await fetch(
+      `${JENKINS_URL}/${buildJobPath(jobName)}/config.xml`,
+      { headers: authHeader(), cache: "no-store" }
+    );
+    if (configRes.ok) {
+      const currentXml = await configRes.text();
+      const updatedXml = currentXml.replace(
+        /<credentialsId>[^<]*<\/credentialsId>/,
+        `<credentialsId>${escapeXml(credentialsId)}</credentialsId>`
+      );
+      if (updatedXml !== currentXml) {
+        const headers = await postHeaders();
+        const postRes = await fetch(
+          `${JENKINS_URL}/${buildJobPath(jobName)}/config.xml`,
+          {
+            method: "POST",
+            headers: {
+              ...headers,
+              "Content-Type": "application/xml",
+            },
+            body: updatedXml,
+          }
+        );
+        if (postRes.ok) {
+          return { status: "updated_credentials" };
+        }
+      }
+    }
+    return { status: "already_exists" };
   }
 
   const xml = buildMultibranchJobXml({
@@ -287,7 +380,7 @@ export async function createMultibranchJob({
     throw new Error(`Jenkins rejected job creation (${res.status}): ${body.slice(0, 240)}`);
   }
 
-  return { status: "created" as const };
+  return { status: "created" };
 }
 
 export async function scanMultibranchJob(jobName: string) {

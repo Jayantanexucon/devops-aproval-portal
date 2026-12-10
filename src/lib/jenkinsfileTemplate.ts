@@ -7,6 +7,7 @@ export function isValidJobName(jobName: string) {
 export function generatePortalJenkinsfile({
   jenkinsJobName,
   portalBaseUrl,
+  gitCredentialsId = "github-pat",
   devBranch = "develop",
   preprodBranch = "preprod",
   uatBranch = "uat",
@@ -14,6 +15,7 @@ export function generatePortalJenkinsfile({
 }: {
   jenkinsJobName: string;
   portalBaseUrl: string;
+  gitCredentialsId?: string;
   devBranch?: string;
   preprodBranch?: string;
   uatBranch?: string;
@@ -23,6 +25,9 @@ export function generatePortalJenkinsfile({
     throw new Error("Invalid Jenkins job name");
   }
 
+  const sanitizedCredId = gitCredentialsId
+    .trim()
+    .replace(/[^A-Za-z0-9_.-]/g, "") || "github-pat";
   const sanitizedBaseUrl = portalBaseUrl
     .trim()
     .replace(/\/+$/, "")
@@ -208,20 +213,35 @@ export function generatePortalJenkinsfile({
                         commitDetails += "\\nSubmitted-by: \${submittedBy}"
                     }
 
-                    withEnv([
-                        "GIT_AUTHOR_NAME=\${authorName}",
-                        "GIT_AUTHOR_EMAIL=\${authorEmail}",
-                        "MERGE_COMMIT_MSG=\${commitDetails}"
-                    ]) {
-                        sh '''
-                            git config user.email "jenkins-bot@nexucon.com"
-                            git config user.name "jenkins-service-account"
-                            git fetch origin "+refs/heads/*:refs/remotes/origin/*"
-                            git checkout -B "$TARGET_BRANCH" "origin/$TARGET_BRANCH"
-                            git pull origin "$TARGET_BRANCH"
-                            git merge --no-ff "origin/$SOURCE_BRANCH" -m "$MERGE_COMMIT_MSG"
-                            git push origin "$TARGET_BRANCH"
-                        '''
+                    withCredentials([usernamePassword(credentialsId: '${sanitizedCredId}', usernameVariable: 'GIT_CRED_USER', passwordVariable: 'GIT_CRED_TOKEN')]) {
+                        withEnv([
+                            "GIT_AUTHOR_NAME=\${authorName}",
+                            "GIT_AUTHOR_EMAIL=\${authorEmail}",
+                            "MERGE_COMMIT_MSG=\${commitDetails}"
+                        ]) {
+                            sh '''
+                                set +x
+                                ASKPASS_SCRIPT=$(mktemp)
+                                trap 'rm -f "$ASKPASS_SCRIPT"' EXIT
+                                cat << 'EOF' > "$ASKPASS_SCRIPT"
+#!/bin/sh
+case "$1" in
+  *Username*) printf '%s\\n' "$GIT_CRED_USER" ;;
+  *Password*) printf '%s\\n' "$GIT_CRED_TOKEN" ;;
+esac
+EOF
+                                chmod +x "$ASKPASS_SCRIPT"
+                                export GIT_ASKPASS="$ASKPASS_SCRIPT"
+                                export GIT_TERMINAL_PROMPT=0
+                                git config user.email "jenkins-bot@nexucon.com"
+                                git config user.name "jenkins-service-account"
+                                git fetch origin "+refs/heads/*:refs/remotes/origin/*"
+                                git checkout -B "$TARGET_BRANCH" "origin/$TARGET_BRANCH"
+                                git pull origin "$TARGET_BRANCH"
+                                git merge --no-ff "origin/$SOURCE_BRANCH" -m "$MERGE_COMMIT_MSG"
+                                git push origin "$TARGET_BRANCH"
+                            '''
+                        }
                     }
                 }
             }

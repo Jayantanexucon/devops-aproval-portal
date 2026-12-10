@@ -13,8 +13,14 @@ import {
   upsertJenkinsfile,
 } from "@/lib/github";
 import {
+  getGitHubAppConfig,
+  isGitHubAppConfigured,
+  resolveInstallationTokenForRepo,
+} from "@/lib/githubApp";
+import {
   checkJenkinsJob,
   createMultibranchJob,
+  ensureGitHubAppCredentialInJenkins,
   resolvePublicJenkinsUrl,
   scanMultibranchJob,
 } from "@/lib/jenkins";
@@ -102,7 +108,16 @@ export async function POST(req: NextRequest) {
   try {
     await connectDB();
 
-    const inspection = await inspectGitHubRepo(gh.accessToken, owner, repo);
+    const appConfigured = isGitHubAppConfigured();
+    const appInstallation = appConfigured
+      ? await resolveInstallationTokenForRepo(owner, repo).catch(() => null)
+      : null;
+
+    const githubToken = appInstallation?.token || gh.accessToken;
+
+    const inspection = await inspectGitHubRepo(githubToken, owner, repo, {
+      isInstallationToken: Boolean(appInstallation),
+    });
     const repoSummary = inspection.repo;
     const defaultBranch = repoSummary.defaultBranch || "main";
     const isEmptyRepo = inspection.branches.length === 0;
@@ -144,6 +159,37 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // 0. Ensure Jenkins credential (GitHub App per-owner credential if installed, else fallback)
+    let jenkinsCredentialsId =
+      process.env.JENKINS_GITHUB_CREDENTIALS_ID || "github-pat";
+
+    if (appInstallation) {
+      const appConfig = getGitHubAppConfig();
+      const credResult = await ensureGitHubAppCredentialInJenkins({
+        owner,
+        appId: appConfig.appId,
+        privateKey: appConfig.privateKey,
+      });
+      jenkinsCredentialsId = credResult.credId;
+
+      steps.push({
+        id: "githubAppAuth",
+        label: "GitHub App Credential",
+        status: credResult.status === "created" ? "done" : "skipped",
+        detail:
+          credResult.status === "created"
+            ? `Created Jenkins GitHub App credential "${credResult.credId}" for ${owner}.`
+            : `Using Jenkins GitHub App credential "${credResult.credId}" for ${owner}.`,
+      });
+    } else if (appConfigured) {
+      steps.push({
+        id: "githubAppAuth",
+        label: "GitHub App Credential",
+        status: "warning",
+        detail: `GitHub App is not installed on ${owner}/${repo} yet; falling back to "${jenkinsCredentialsId}". Install the GitHub App on this repository for seamless push/status access.`,
+      });
+    }
+
     // 1. Commit portal-aware Jenkinsfile
     if (commitJenkinsfile) {
       if (!repoSummary.permissions.push) {
@@ -151,7 +197,8 @@ export async function POST(req: NextRequest) {
           id: "jenkinsfile",
           label: "Jenkinsfile",
           status: "failed",
-          detail: "Push permission is required on this GitHub repository to commit Jenkinsfile.",
+          detail:
+            "Push permission is required on this GitHub repository to commit Jenkinsfile.",
         });
         return NextResponse.json(
           {
@@ -165,11 +212,12 @@ export async function POST(req: NextRequest) {
       const jenkinsfileContent = generatePortalJenkinsfile({
         jenkinsJobName,
         portalBaseUrl: portalWebhookBaseUrl,
+        gitCredentialsId: jenkinsCredentialsId,
         prodBranch: defaultBranch,
       });
 
       const jfResult = await upsertJenkinsfile({
-        accessToken: gh.accessToken,
+        accessToken: githubToken,
         owner,
         repo,
         branch: defaultBranch,
@@ -212,7 +260,7 @@ export async function POST(req: NextRequest) {
           (branch) => branch !== defaultBranch
         );
         const branchResult = await ensurePromotionBranches({
-          accessToken: gh.accessToken,
+          accessToken: githubToken,
           owner,
           repo,
           baseBranch: defaultBranch,
@@ -238,7 +286,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 3. Create Jenkins Multibranch Pipeline job
+    // 3. Create Jenkins Multibranch Pipeline job (or update credentialsId if upgraded to GitHub App)
     if (createJenkinsJob) {
       const jenkinsResult = await createMultibranchJob({
         jobName: jenkinsJobName,
@@ -246,6 +294,7 @@ export async function POST(req: NextRequest) {
         repository: repo,
         repositoryUrl: repoSummary.cloneUrl,
         description: `Managed by Nexucon DevOps Approval Portal (${projectName})`,
+        credentialsId: jenkinsCredentialsId,
       });
 
       steps.push({
@@ -254,8 +303,10 @@ export async function POST(req: NextRequest) {
         status: jenkinsResult.status === "already_exists" ? "skipped" : "done",
         detail:
           jenkinsResult.status === "created"
-            ? `Created WorkflowMultiBranchProject "${jenkinsJobName}" on Jenkins.`
-            : `Jenkins job "${jenkinsJobName}" already exists.`,
+            ? `Created WorkflowMultiBranchProject "${jenkinsJobName}" on Jenkins (${jenkinsCredentialsId}).`
+            : jenkinsResult.status === "updated_credentials"
+              ? `Updated Jenkins job "${jenkinsJobName}" to use "${jenkinsCredentialsId}".`
+              : `Jenkins job "${jenkinsJobName}" already exists.`,
       });
     } else {
       steps.push({
@@ -266,8 +317,16 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 4. Register or update GitHub webhook (auto-detects active ngrok tunnel or JENKINS_PUBLIC_URL)
-    if (createWebhook) {
+    // 4. Webhook handling
+    if (appInstallation) {
+      steps.push({
+        id: "webhook",
+        label: "GitHub Webhook",
+        status: "done",
+        detail:
+          "Covered by your GitHub App’s central webhook URL (ensure the GitHub App Webhook URL points to <jenkins-url>/github-webhook/).",
+      });
+    } else if (createWebhook) {
       const resolvedTunnel = await resolvePublicJenkinsUrl(jenkinsPublicUrl);
 
       if (!resolvedTunnel.publicUrl) {
