@@ -1133,6 +1133,23 @@ export default function PipelinesPage() {
                         </div>
                       )}
 
+                      {inspection.githubApp?.configured && !inspection.githubApp.installed && (
+                        <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+                          GitHub App is not installed on <strong>{selectedRepo.fullName}</strong> yet. Use{" "}
+                          {inspection.githubApp.installUrl ? (
+                            <a
+                              href={inspection.githubApp.installUrl}
+                              className="font-semibold underline underline-offset-4"
+                            >
+                              Install / Manage GitHub App Repos
+                            </a>
+                          ) : (
+                            <strong>Manage GitHub App Repos</strong>
+                          )}{" "}
+                          to grant access to this repository first; otherwise provisioning writes or webhook setup may return 403.
+                        </div>
+                      )}
+
                       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800/80">
                         <div className="flex flex-wrap items-center gap-2.5">
                           <button

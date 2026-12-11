@@ -12,8 +12,19 @@ export type GitHubAppInstallation = {
 };
 
 function normalizePrivateKey(rawKey: string) {
-  const trimmed = rawKey.trim().replace(/^["']|["']$/g, "");
-  return trimmed.includes("\\n") ? trimmed.replace(/\\n/g, "\n") : trimmed;
+  let normalized = rawKey.trim().replace(/^["']|["']$/g, "");
+  normalized = normalized.includes("\\n")
+    ? normalized.replace(/\\n/g, "\n")
+    : normalized;
+  normalized = normalized.trim();
+
+  if (!normalized.includes("-----BEGIN ")) {
+    const bareBody = normalized.replace(/\s+/g, "");
+    const lines = bareBody.match(/.{1,64}/g) || [bareBody];
+    return `-----BEGIN RSA PRIVATE KEY-----\n${lines.join("\n")}\n-----END RSA PRIVATE KEY-----\n`;
+  }
+
+  return normalized.endsWith("\n") ? normalized : `${normalized}\n`;
 }
 
 export function isGitHubAppConfigured() {

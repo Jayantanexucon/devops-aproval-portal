@@ -57,7 +57,13 @@ export async function GET(
 
     const appConfigured = isGitHubAppConfigured();
     const appInstallation = appConfigured
-      ? await resolveInstallationTokenForRepo(owner, repo).catch(() => null)
+      ? await resolveInstallationTokenForRepo(owner, repo).catch((err) => {
+          console.error(
+            `GitHub App installation inspection failed for ${owner}/${repo}:`,
+            err
+          );
+          return null;
+        })
       : null;
 
     const tokenToUse = appInstallation?.token || gh.accessToken;

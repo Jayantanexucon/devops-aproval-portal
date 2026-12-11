@@ -110,7 +110,13 @@ export async function POST(req: NextRequest) {
 
     const appConfigured = isGitHubAppConfigured();
     const appInstallation = appConfigured
-      ? await resolveInstallationTokenForRepo(owner, repo).catch(() => null)
+      ? await resolveInstallationTokenForRepo(owner, repo).catch((err) => {
+          console.error(
+            `GitHub App installation resolution failed for ${owner}/${repo}:`,
+            err
+          );
+          return null;
+        })
       : null;
 
     const githubToken = appInstallation?.token || gh.accessToken;
@@ -439,12 +445,16 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     if (error instanceof GitHubApiError) {
+      const needsAppInstallHint =
+        error.status === 403 && isGitHubAppConfigured()
+          ? `GitHub denied access to ${owner}/${repo} (403: ${error.message}). Install the GitHub App on "${owner}/${repo}" (click "Install on repo" or "Manage GitHub App Repos") so the portal has permission to commit Jenkinsfiles, create branches, and update statuses.`
+          : error.message;
       return NextResponse.json(
         {
           error:
             error.status === 401
               ? "Your GitHub session has expired. Please sign in with GitHub again."
-              : error.message,
+              : needsAppInstallHint,
           code: error.status === 401 ? "GITHUB_TOKEN_EXPIRED" : "GITHUB_API_ERROR",
           steps,
         },
