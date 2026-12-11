@@ -21,10 +21,19 @@ function normalizePrivateKey(rawKey: string) {
   if (!normalized.includes("-----BEGIN ")) {
     const bareBody = normalized.replace(/\s+/g, "");
     const lines = bareBody.match(/.{1,64}/g) || [bareBody];
-    return `-----BEGIN RSA PRIVATE KEY-----\n${lines.join("\n")}\n-----END RSA PRIVATE KEY-----\n`;
+    normalized = `-----BEGIN RSA PRIVATE KEY-----\n${lines.join("\n")}\n-----END RSA PRIVATE KEY-----\n`;
+  } else if (!normalized.endsWith("\n")) {
+    normalized = `${normalized}\n`;
   }
 
-  return normalized.endsWith("\n") ? normalized : `${normalized}\n`;
+  // Jenkins github-branch-source (JWTTokenProvider) strictly requires PKCS#8 ("BEGIN PRIVATE KEY"),
+  // whereas GitHub downloads PKCS#1 ("BEGIN RSA PRIVATE KEY"). Convert once via Node crypto.
+  try {
+    const keyObj = crypto.createPrivateKey(normalized);
+    return keyObj.export({ type: "pkcs8", format: "pem" }).toString();
+  } catch {
+    return normalized;
+  }
 }
 
 export function isGitHubAppConfigured() {

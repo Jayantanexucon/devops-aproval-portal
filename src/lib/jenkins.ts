@@ -254,19 +254,8 @@ export async function ensureGitHubAppCredentialInJenkins({
   owner: string;
   appId: string;
   privateKey: string;
-}): Promise<{ credId: string; status: "created" | "already_exists" }> {
+}): Promise<{ credId: string; status: "created" | "updated" | "already_exists" }> {
   const credId = getGitHubAppCredentialId(owner);
-
-  const checkRes = await fetch(
-    `${JENKINS_URL}/credentials/store/system/domain/_/credential/${encodeURIComponent(credId)}/api/json`,
-    {
-      headers: authHeader(),
-      cache: "no-store",
-    }
-  );
-  if (checkRes.ok) {
-    return { credId, status: "already_exists" };
-  }
 
   const xml = `<?xml version='1.1' encoding='UTF-8'?>
 <org.jenkinsci.plugins.github__branch__source.GitHubAppCredentials plugin="github-branch-source">
@@ -279,7 +268,35 @@ export async function ensureGitHubAppCredentialInJenkins({
   <apiUri>https://api.github.com</apiUri>
 </org.jenkinsci.plugins.github__branch__source.GitHubAppCredentials>`;
 
+  const checkRes = await fetch(
+    `${JENKINS_URL}/credentials/store/system/domain/_/credential/${encodeURIComponent(credId)}/api/json`,
+    {
+      headers: authHeader(),
+      cache: "no-store",
+    }
+  );
+
   const headers = await postHeaders();
+
+  if (checkRes.ok) {
+    // Keep existing Jenkins credential synchronized with the normalized PKCS#8 private key & appID
+    const updateRes = await fetch(
+      `${JENKINS_URL}/credentials/store/system/domain/_/credential/${encodeURIComponent(credId)}/config.xml`,
+      {
+        method: "POST",
+        headers: {
+          ...headers,
+          "Content-Type": "application/xml",
+        },
+        body: xml,
+      }
+    );
+    if (updateRes.ok) {
+      return { credId, status: "updated" };
+    }
+    return { credId, status: "already_exists" };
+  }
+
   const createRes = await fetch(
     `${JENKINS_URL}/credentials/store/system/domain/_/createCredentials`,
     {

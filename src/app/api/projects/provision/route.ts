@@ -181,11 +181,16 @@ export async function POST(req: NextRequest) {
       steps.push({
         id: "githubAppAuth",
         label: "GitHub App Credential",
-        status: credResult.status === "created" ? "done" : "skipped",
+        status:
+          credResult.status === "created" || credResult.status === "updated"
+            ? "done"
+            : "skipped",
         detail:
           credResult.status === "created"
             ? `Created Jenkins GitHub App credential "${credResult.credId}" for ${owner}.`
-            : `Using Jenkins GitHub App credential "${credResult.credId}" for ${owner}.`,
+            : credResult.status === "updated"
+              ? `Updated Jenkins GitHub App credential "${credResult.credId}" for ${owner}.`
+              : `Using Jenkins GitHub App credential "${credResult.credId}" for ${owner}.`,
       });
     } else if (appConfigured) {
       steps.push({
